@@ -28,6 +28,7 @@ function makePlaceholder(spec: SheetSpec, index: number): HTMLCanvasElement {
   c.width = spec.fw * spec.frames;
   c.height = spec.fh;
   const ctx = c.getContext("2d")!;
+  ctx.imageSmoothingEnabled = false;
   for (let f = 0; f < spec.frames; f++) {
     const x = f * spec.fw;
     ctx.fillStyle = PLACEHOLDER_COLORS[index % PLACEHOLDER_COLORS.length];

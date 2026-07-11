@@ -42,6 +42,7 @@ export function demoArt(seed: string, size = 64): HTMLCanvasElement {
   c.width = size;
   c.height = size;
   const ctx = c.getContext("2d")!;
+  ctx.imageSmoothingEnabled = false;
   let h = 0;
   for (const ch of seed) {
     h = (h * 31 + ch.charCodeAt(0)) >>> 0;
