@@ -16,7 +16,7 @@
     "commands": [
       {
         "command": "vs-vinyl.start",
-        "title": "Hello World"
+        "title": "vs-vinyl: Start Player"
       }
     ]
   },
