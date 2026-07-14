@@ -1,58 +1,94 @@
 import { Loop } from "./engine/loop";
 import { attachScaler } from "./engine/scaler";
-import { loadAssets, drawFrame, type AssetManifest } from "./engine/assets";
-import { makeLabel, demoArt } from "./engine/pixelate";
+import { loadAssets } from "./engine/assets";
+import { RecordPlayerScene } from "./scenes/recordPlayer/RecordPlayerScene";
+import type {
+  HostToWebview,
+  PlaybackState,
+  WebviewToHost,
+} from "../shared/messages";
+
+declare function acquireVsCodeApi(): {
+  postMessage(msg: WebviewToHost): void;
+};
 
 const DEMO_STRIP_H = 40;
-const NATIVE_W = 160;
-const NATIVE_H = 144;
-
-const TEST_PALETTE = [
-  [26, 28, 44],
-  [93, 39, 93],
-  [239, 125, 87],
-  [255, 205, 117],
-  [56, 183, 100],
-  [65, 166, 246],
-  [244, 244, 244],
-] as const;
 
 async function start(): Promise<void> {
+  const vscode = acquireVsCodeApi();
+  const scene = new RecordPlayerScene();
+  const { w, h } = scene.nativeSize;
+
   const canvas = document.getElementById("screen") as HTMLCanvasElement;
-  canvas.width = NATIVE_W;
-  canvas.height = NATIVE_H;
+  canvas.width = w;
+  canvas.height = h;
   const ctx = canvas.getContext("2d")!;
   ctx.imageSmoothingEnabled = false;
-  attachScaler(canvas, NATIVE_W, NATIVE_H, DEMO_STRIP_H);
+  attachScaler(canvas, w, h, DEMO_STRIP_H);
 
-  const manifest: AssetManifest = [
-    { name: "strip", url: null, frames: 8, fw: 32, fh: 24 },
-  ];
-  const sheets = await loadAssets(manifest);
-  const strip = sheets.get("strip")!;
-  const label = makeLabel(demoArt("test-pattern"), 32, TEST_PALETTE, 2);
+  scene.init(await loadAssets(scene.manifest));
 
-  let time = 0;
-  let angle = 0;
   const loop = new Loop((dt) => {
-    time += dt;
-    angle += dt * ((Math.PI * 2) / 1.8);
-    ctx.fillStyle = "#1a1c2c";
-    ctx.fillRect(0, 0, NATIVE_W, NATIVE_H);
-    // frame loop at 8 fps
-    drawFrame(ctx, strip, Math.floor(time * 8) % strip.spec.frames, 8, 8);
-    // squash-then-rotate label spin (the perspective trick from the spec)
-    ctx.save();
-    ctx.translate(80, 90);
-    ctx.scale(1, 0.58);
-    ctx.rotate(angle);
-    ctx.drawImage(label, -16, -16);
-    ctx.restore();
+    scene.update(dt);
+    scene.draw(ctx);
   });
   document.addEventListener("visibilitychange", () =>
     document.hidden ? loop.stop() : loop.start(),
   );
   loop.start();
+
+  canvas.addEventListener("click", (e) => {
+    const r = canvas.getBoundingClientRect();
+    const x = Math.floor(((e.clientX - r.left) / r.width) * w);
+    const y = Math.floor(((e.clientY - r.top) / r.height) * h);
+    const cmd = scene.hitTest(x, y);
+    if (cmd) {
+      scene.press(cmd);
+      vscode.postMessage({ type: "command", command: cmd });
+      demo.onTransport(cmd); // demo loopback until Spotify is wired
+    }
+  });
+
+  window.addEventListener("message", (e: MessageEvent<HostToWebview>) => {
+    if (e.data.type === "playbackState") {
+      scene.applyPlayback(e.data.state);
+    }
+  });
+
+  // ---- demo mode: fakes host playback states until Spotify exists ----
+  const demo = (() => {
+    let playing = false;
+    let track = 0; // 0 = nothing loaded yet
+    const post = () => {
+      const state: PlaybackState = {
+        playing,
+        trackId: track === 0 ? null : `demo-${track}`,
+        albumArtDataUri: null, // demoArt fallback kicks in
+      };
+      scene.applyPlayback(state);
+    };
+    post(); // initial state consumes the first-state snap → later events animate
+    const onTransport = (cmd: string) => {
+      if (cmd === "play") {
+        playing = true;
+        track = Math.max(1, track);
+      } else if (cmd === "pause") {
+        playing = false;
+      } else if (cmd === "next") {
+        track += 1;
+        playing = true;
+      } else if (cmd === "prev") {
+        track = Math.max(1, track - 1);
+        playing = true;
+      }
+      post();
+    };
+    const byId = (id: string) => document.getElementById(id) as HTMLButtonElement;
+    byId("demo-play").onclick = () => onTransport(playing ? "pause" : "play");
+    byId("demo-next").onclick = () => onTransport("next");
+    byId("demo-prev").onclick = () => onTransport("prev");
+    return { onTransport };
+  })();
 }
 
 void start();
