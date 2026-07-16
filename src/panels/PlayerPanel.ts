@@ -45,6 +45,9 @@ export class PlayerPanel {
     const script = webview.asWebviewUri(
       vscode.Uri.joinPath(extensionUri, "dist", "webview.js"),
     );
+    const mediaBase = webview.asWebviewUri(
+      vscode.Uri.joinPath(extensionUri, "media"),
+    );
     const nonce = getNonce();
     return /* html */ `<!DOCTYPE html>
 <html lang="en">
@@ -66,6 +69,7 @@ export class PlayerPanel {
   <button id="demo-play">&#9199; demo</button>
   <button id="demo-next">&#9197; demo</button>
 </div>
+<script nonce="${nonce}">window.__MEDIA_BASE__ = "${mediaBase}";</script>
 <script nonce="${nonce}" src="${script}"></script>
 </body>
 </html>`;
