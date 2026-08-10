@@ -9,7 +9,16 @@ import { drawFrame, type AssetManifest, type Sheet } from "../../engine/assets";
 import { demoArt, labelFromDataUri, makeLabel } from "../../engine/pixelate";
 import type { PlaybackState, TransportCommand } from "../../../shared/messages";
 import type { Scene } from "../Scene";
-import { NATIVE, DISC, LABEL, TONEARM, BUTTONS, PALETTE } from "./layout";
+import {
+  NATIVE,
+  BODY,
+  WINDOW,
+  DISC,
+  LABEL,
+  TONEARM,
+  BUTTONS,
+  PALETTE,
+} from "./layout";
 
 /** Frame index for a one-shot sequence: t seconds into a sequence of the
  *  given duration, mapped across frameCount frames. */
@@ -36,11 +45,18 @@ export class RecordPlayerScene implements Scene {
     {
       name: "backdrop",
       url: asset("backdrop"),
-      frames: 4,
+      frames: 1,
       fw: NATIVE.w,
       fh: NATIVE.h,
     },
-    { name: "body", url: asset("body"), frames: 1, fw: NATIVE.w, fh: NATIVE.h },
+    {
+      name: "window",
+      url: asset("window"),
+      frames: 4,
+      fw: WINDOW.w,
+      fh: WINDOW.h,
+    },
+    { name: "body", url: asset("body"), frames: 1, fw: BODY.w, fh: BODY.h },
     {
       name: "discSpin",
       url: asset("discSpin"),
@@ -102,7 +118,7 @@ export class RecordPlayerScene implements Scene {
   private labelAngle = 0;
   private spinVel = 0; // revolutions per second
 
-  private backdropTime = 0;
+  private windowTime = 0;
   private buttonT: Record<"prev" | "play" | "next", number> = {
     prev: 1,
     play: 1,
@@ -162,7 +178,7 @@ export class RecordPlayerScene implements Scene {
   }
 
   update(dt: number): void {
-    this.backdropTime += dt;
+    this.windowTime += dt;
 
     const before = this.machine.state;
     this.machine = tick(this.machine, dt, TIMINGS);
@@ -201,20 +217,27 @@ export class RecordPlayerScene implements Scene {
     const { state, t } = this.machine;
     const sheet = (name: string) => this.sheets.get(name)!;
 
-    // 1. backdrop — ambient loop at 7 fps
-    const backdrop = sheet("backdrop");
+    // 1. backdrop — static room, full canvas
+    drawFrame(ctx, sheet("backdrop"), 0, 0, 0);
+
+    // 2. window — ambient weather loop at 7 fps
+    const win = sheet("window");
     drawFrame(
       ctx,
-      backdrop,
-      Math.floor(this.backdropTime * 7) % backdrop.spec.frames,
-      0,
-      0,
+      win,
+      Math.floor(this.windowTime * 7) % win.spec.frames,
+      WINDOW.x,
+      WINDOW.y,
     );
 
-    // 2. player body
+    // layers 3-6 are authored in body-local coords
+    ctx.save();
+    ctx.translate(BODY.x, BODY.y);
+
+    // 3. player body
     drawFrame(ctx, sheet("body"), 0, 0, 0);
 
-    // 3. disc
+    // 4. disc
     const discSpin = sheet("discSpin");
     const discDrop = sheet("discDrop");
     if (state === "dropping") {
@@ -240,7 +263,7 @@ export class RecordPlayerScene implements Scene {
       drawFrame(ctx, discSpin, f, DISC.x, DISC.y);
     }
 
-    // 4. label — squash-then-rotate ellipse spin (perspective trick)
+    // 5. label — squash-then-rotate ellipse spin (perspective trick)
     const discOnPlatter =
       state !== "idle" && state !== "dropping" && state !== "swapping";
     if (discOnPlatter && this.label) {
@@ -253,7 +276,7 @@ export class RecordPlayerScene implements Scene {
       ctx.restore();
     }
 
-    // 5. tonearm
+    // 6. tonearm
     const arm = sheet("armEngage");
     const lift = sheet("armPauseLift");
     const last = arm.spec.frames - 1;
@@ -297,7 +320,7 @@ export class RecordPlayerScene implements Scene {
       drawFrame(ctx, arm, last, TONEARM.x, TONEARM.y); // playing
     }
 
-    // 6. transport buttons — frame 0 rest, frames 1+ pressed
+    // 7. transport buttons — frame 0 rest, frames 1+ pressed
     for (const key of ["prev", "play", "next"] as const) {
       const b = BUTTONS[key];
       const s6 = sheet(`btn${key[0].toUpperCase()}${key.slice(1)}`);
@@ -309,9 +332,14 @@ export class RecordPlayerScene implements Scene {
             Math.min(s6.spec.frames - 2, Math.floor(p * (s6.spec.frames - 1)));
       drawFrame(ctx, s6, frame, b.x, b.y);
     }
+
+    ctx.restore();
   }
 
   hitTest(x: number, y: number): TransportCommand | null {
+    // pointer arrives in canvas coords; button boxes are body-relative
+    x -= BODY.x;
+    y -= BODY.y;
     const hit = (b: { x: number; y: number; w: number; h: number }) =>
       x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
     if (hit(BUTTONS.prev)) {
